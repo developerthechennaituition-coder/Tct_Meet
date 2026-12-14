@@ -2,7 +2,7 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: tct-meet-db
+    container_name: ${MEET_NAME:-tct-meet}-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: tctmeet
@@ -11,7 +11,7 @@ services:
     volumes:
       - tctmeet_pg_data:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${MEET_DB_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tct -d tctmeet"]
       interval: 5s
@@ -21,13 +21,13 @@ services:
   # Needed by LiveKit to talk to the recording service (egress). Small: a few MB of memory.
   redis:
     image: redis:7-alpine
-    container_name: tct-meet-redis
+    container_name: ${MEET_NAME:-tct-meet}-redis
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no"]
 
   livekit:
     image: livekit/livekit-server:latest
-    container_name: livekit
+    container_name: ${LIVEKIT_NAME:-livekit}
     restart: unless-stopped
     command: --config /etc/livekit.yaml
     depends_on:
@@ -35,14 +35,14 @@ services:
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     ports:
-      - "127.0.0.1:7880:7880/tcp"
-      - "7881:7881/tcp"
-      - "7882:7882/udp"
+      - "127.0.0.1:${MEET_LIVEKIT_PORT:-7880}:7880/tcp"
+      - "${MEET_RTC_TCP_PORT:-7881}:${MEET_RTC_TCP_PORT:-7881}/tcp"
+      - "${MEET_RTC_UDP_PORT:-7882}:${MEET_RTC_UDP_PORT:-7882}/udp"
 
   server:
     build: ./server
-    image: online-meeting-server:latest
-    container_name: tct-meet-server
+    image: ${MEET_IMAGE:-online-meeting}-server:latest
+    container_name: ${MEET_NAME:-tct-meet}-server
     restart: unless-stopped
     env_file:
       - .env
@@ -61,7 +61,7 @@ services:
       - tctmeet_uploads:/app/uploads
       - tctmeet_recordings:/app/recordings
     ports:
-      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:${MEET_SERVER_PORT:-4000}:4000"
     depends_on:
       db:
         condition: service_healthy
@@ -72,7 +72,7 @@ services:
   # Each running recording needs about 1 CPU core and 1-2 GB of memory. egress.yaml: see egress.yaml.example.
   egress:
     image: livekit/egress:latest
-    container_name: tct-meet-egress
+    container_name: ${MEET_NAME:-tct-meet}-egress
     profiles: ["recording"]
     restart: unless-stopped
     # Runs inside LiveKit's network: the recorder reaches LiveKit's media ports on localhost, whatever IP LiveKit announces.
@@ -91,11 +91,11 @@ services:
 
   client:
     build: ./client
-    image: online-meeting-client:latest
-    container_name: tct-meet-client
+    image: ${MEET_IMAGE:-online-meeting}-client:latest
+    container_name: ${MEET_NAME:-tct-meet}-client
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8090:80"
+      - "127.0.0.1:${MEET_CLIENT_PORT:-8090}:80"
     depends_on:
       - server
 
