@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import LiveCaptions from "./LiveCaptions";
 import {
@@ -785,8 +785,11 @@ function ControlButton({
 ========================================================= */
 
 
-function ChatPanel({ onClose, isOpen, onUnreadChange, meetingId, canSave = true }) {
+function ChatPanel({ onClose, isOpen, onUnreadChange, onIncoming, meetingId, canSave = true }) {
   const room = useRoomContext();
+  // 2026-12-14: popup for a new message while the chat is closed (kept in a ref so the listener is not re-attached).
+  const onIncomingRef = useRef(onIncoming);
+  onIncomingRef.current = onIncoming;
 
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState("");
@@ -846,29 +849,35 @@ function ChatPanel({ onClose, isOpen, onUnreadChange, meetingId, canSave = true 
 
         if (!isOpenRef.current) {
           onUnreadChange((count) => count + 1);
+          onIncomingRef.current?.({
+            name: participant?.name || participant?.identity || "Participant",
+            text,
+          });
 
+          // 2026-12-14: clearer two-tone "ding-dong" (the old single short beep was easy to miss).
           try {
             const AudioContextClass =
               window.AudioContext || window.webkitAudioContext;
 
             if (AudioContextClass) {
               const audio = new AudioContextClass();
-              const oscillator = audio.createOscillator();
               const gain = audio.createGain();
-
-              oscillator.type = "sine";
-              oscillator.frequency.value = 880;
-              gain.gain.value = 0.08;
-
-              oscillator.connect(gain);
+              gain.gain.value = 0.18;
               gain.connect(audio.destination);
 
-              oscillator.onended = () => {
-                audio.close().catch(() => {});
-              };
-
-              oscillator.start();
-              oscillator.stop(audio.currentTime + 0.15);
+              [[880, 0], [660, 0.18]].forEach(([frequency, delay], index) => {
+                const oscillator = audio.createOscillator();
+                oscillator.type = "sine";
+                oscillator.frequency.value = frequency;
+                oscillator.connect(gain);
+                if (index === 1) {
+                  oscillator.onended = () => {
+                    audio.close().catch(() => {});
+                  };
+                }
+                oscillator.start(audio.currentTime + delay);
+                oscillator.stop(audio.currentTime + delay + 0.16);
+              });
             }
           } catch (error) {
             console.warn("Chat sound unavailable:", error);
@@ -1299,6 +1308,7 @@ function MeetingControls({
   onLocalReaction,
   onHandRaise,
   onChat,
+  unreadChat = 0,
   onPeople,
   onFiles,
   unreadFiles = 0,
@@ -1716,11 +1726,13 @@ async function toggleHand() {
 
         <button
           type="button"
-          className="tct-mini-control"
+          className="tct-mini-control tct-has-badge"
           onClick={onChat}
           title="Chat"
+          aria-label={unreadChat > 0 ? `Chat, ${unreadChat} new` : "Chat"}
         >
           <ChatIcon />
+          {unreadChat > 0 && <span className="tct-badge">{unreadChat > 99 ? "99+" : unreadChat}</span>}
         </button>
 
         {onPolls && (
@@ -1794,6 +1806,24 @@ const activeScreenShares = screenShareTracks.filter(
   const sidePanelLatest = useRef(null);
   sidePanelLatest.current = sidePanel;
   const [unreadChat, setUnreadChat] = useState(0);
+  // 2026-12-14: popup { name, text } for the newest chat message while the chat is closed.
+  const [chatPopup, setChatPopup] = useState(null);
+  const chatPopupTimer = useRef(null);
+  const showChatPopup = useCallback((msg) => {
+    setChatPopup(msg);
+    window.clearTimeout(chatPopupTimer.current);
+    chatPopupTimer.current = window.setTimeout(() => setChatPopup(null), 6000);
+  }, []);
+  useEffect(() => () => window.clearTimeout(chatPopupTimer.current), []);
+  // 2026-12-14: "(2) New messages – TCT Meet" in the browser tab while chat messages are unread.
+  useEffect(() => {
+    const unreadPrefix = /^\(\d+\) New messages? – /;
+    const base = document.title.replace(unreadPrefix, "");
+    document.title = unreadChat > 0 ? `(${unreadChat}) New message${unreadChat > 1 ? "s" : ""} – ${base}` : base;
+    return () => {
+      document.title = document.title.replace(unreadPrefix, "");
+    };
+  }, [unreadChat]);
   const room = useRoomContext();
   const [raisedHands, setRaisedHands] = useState({});
   const [toast, setToast] = useState("");
@@ -2310,6 +2340,7 @@ async function respondToJoinAlert(status) {
           onClose={() => setSidePanel(null)}
           isOpen={sidePanel === "chat"}
           onUnreadChange={setUnreadChat}
+          onIncoming={showChatPopup}
           meetingId={meetingId}
           canSave={!isObserver}
         />
@@ -2364,11 +2395,13 @@ async function respondToJoinAlert(status) {
     showToast(`${name} raised their hand`);
   }
 }}
-        onChat={() =>
+        onChat={() => {
+          setChatPopup(null);
           setSidePanel(
             sidePanel === "chat" ? null : "chat"
-          )
-        }
+          );
+        }}
+        unreadChat={unreadChat}
         onPeople={() =>
           setSidePanel(
             sidePanel === "people" ? null : "people"
@@ -2467,6 +2500,23 @@ async function respondToJoinAlert(status) {
 
 {toast && (
   <div className="tct-toast">{toast}</div>
+)}
+{chatPopup && sidePanel !== "chat" && (
+  <button
+    type="button"
+    className="tct-chat-popup"
+    onClick={() => {
+      setChatPopup(null);
+      setSidePanel("chat");
+    }}
+    title="Open chat"
+  >
+    <span className="tct-chat-popup-name">{chatPopup.name}</span>
+    <span className="tct-chat-popup-text">
+      {chatPopup.text.length > 120 ? `${chatPopup.text.slice(0, 120)}…` : chatPopup.text}
+    </span>
+    {unreadChat > 1 && <span className="tct-chat-popup-more">{unreadChat} new messages – click to open the chat</span>}
+  </button>
 )}
 {!isHost && !isObserver && <StudentPollCard meetingId={meetingId} room={room} />}
 {classNotice && (
