@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Build output
+dist/
+build/
+coverage/
+
+# Database files
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Logs and temporary files
+*.log
+
+# Temporary test recording
+test.wav
+
+# Local editor settings
+.vscode/
+
+# Local code backups
+*.backup
+# Local database backups and runtime logs
+tctmeet_backup.sql
+livekit-logs.txt
+
+# Local LiveKit configuration (may contain development credentials)
+livekit.yaml
+egress.yaml

@@ -1,0 +1,243 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+  LMS // account created automatically for a TCT LMS user (no password login)
+}
+
+enum MeetingStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id                    String               @id @default(cuid())
+  name                  String
+  email                 String               @unique
+  passwordHash          String
+  role                  Role                 @default(USER)
+  active                Boolean              @default(true)
+  lmsUserId             String?              @unique // TCT LMS User.Id (LMS accounts only)
+  createdAt             DateTime             @default(now())
+  meetings              Meeting[]            @relation("HostMeetings")
+  requests              JoinRequest[]
+  meetingParticipations MeetingParticipant[]
+}
+
+model Meeting {
+  id                   String               @id @default(cuid())
+  title                String
+  roomName             String               @unique
+  scheduledAt          DateTime?
+  status               MeetingStatus        @default(SCHEDULED)
+  locked               Boolean              @default(false)
+  lmsScheduleDetailsId String?              @unique // TCT LMS class (ScheduleDetails.ScheduleDetailsId)
+  lmsCourseId          String? // TCT LMS course (SalesDetails.Id): files of earlier classes of the course are shown
+  hostId               String
+  host                 User                 @relation("HostMeetings", fields: [hostId], references: [id], onDelete: Cascade)
+  requests             JoinRequest[]
+  guestRequests        GuestJoinRequest[]
+  files                MeetingFile[]
+  createdAt            DateTime             @default(now())
+  participants         MeetingParticipant[]
+  whiteboard           MeetingWhiteboard?
+  recordingMode        String               @default("off") // off / tutor / auto – set by the TCT LMS (Super Admin switch)
+  chats                ChatMessage[]
+  polls                Poll[]
+  staffMessages        StaffMessage[]
+  recordings           Recording[]
+
+  @@index([lmsCourseId])
+}
+
+model JoinRequest {
+  id        String            @id @default(cuid())
+  status    JoinRequestStatus @default(PENDING)
+  meetingId String
+  userId    String
+  meeting   Meeting           @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@unique([meetingId, userId])
+}
+
+model GuestJoinRequest {
+  id         String            @id @default(cuid())
+  meetingId  String
+  name       String
+  status     JoinRequestStatus @default(PENDING)
+  guestToken String?           @unique
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  meeting    Meeting           @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, status])
+}
+
+model MeetingFile {
+  id             String   @id @default(cuid())
+  meetingId      String
+  uploadedById   String
+  uploadedByName String?
+  originalName   String
+  storedName     String   @unique
+  mimeType       String
+  size           Int
+  createdAt      DateTime @default(now())
+  meeting        Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt])
+}
+
+model MeetingParticipant {
+  id        String   @id @default(cuid())
+  meetingId String
+  userId    String
+  createdAt DateTime @default(now())
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingId, userId])
+  @@index([userId])
+}
+
+// One-time sign-in codes created for TCT LMS users (valid 2 minutes, used once).
+model LmsEntryCode {
+  code      String    @id
+  userId    String
+  meetingId String
+  lmsRole   String // host / participant / observer
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+// Who was in a LiveKit room, from when to when (from LiveKit webhooks). Used by the TCT LMS for class attendance.
+// One row per connection: leaving and joining again (or a second device) makes a new row.
+model ParticipantSession {
+  id        String    @id @default(cuid())
+  sid       String    @unique // LiveKit participant sid (one connection)
+  roomName  String
+  meetingId String?
+  identity  String // TCT Meet User.id
+  lmsUserId String? // TCT LMS User.Id for LMS accounts
+  name      String?
+  hidden    Boolean   @default(false) // LMS staff observer
+  joinedAt  DateTime
+  leftAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([meetingId, joinedAt])
+  @@index([roomName, leftAt])
+}
+
+// Shared class whiteboard (2026-12-12): the last saved board of a meeting, kept so a late joiner or a refresh sees it.
+// data = JSON text (strokes in board units, deleted stroke ids, board state); saved by the host's browser.
+model MeetingWhiteboard {
+  meetingId String   @id
+  data      String
+  updatedAt DateTime @updatedAt
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+}
+
+// Class chat, kept so late joiners see earlier messages and the TCT LMS class summary shows the chat (2026-12-12).
+model ChatMessage {
+  id        String   @id @default(cuid())
+  meetingId String
+  userId    String
+  name      String
+  text      String
+  createdAt DateTime @default(now())
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt])
+}
+
+// Polls and quick quizzes in the class (2026-12-12). correctIndex set = quiz (a right answer), null = poll (opinion).
+model Poll {
+  id           String       @id @default(cuid())
+  meetingId    String
+  createdById  String
+  question     String
+  options      String // JSON array of option texts
+  correctIndex Int?
+  status       String       @default("OPEN") // OPEN / CLOSED
+  createdAt    DateTime     @default(now())
+  closedAt     DateTime?
+  meeting      Meeting      @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  answers      PollAnswer[]
+
+  @@index([meetingId, createdAt])
+}
+
+model PollAnswer {
+  id        String   @id @default(cuid())
+  pollId    String
+  userId    String
+  lmsUserId String?
+  name      String
+  choice    Int
+  createdAt DateTime @default(now())
+  poll      Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, userId])
+}
+
+// Messages between the tutor in the class and TCT staff (2026-12-12). IN = from the room to staff (the LMS collects them
+// and raises a class alert), OUT = a staff reply shown to the tutor in the room.
+model StaffMessage {
+  id          String    @id @default(cuid())
+  meetingId   String
+  direction   String // IN / OUT
+  userId      String?
+  name        String
+  text        String
+  replyToId   String?
+  createdAt   DateTime  @default(now())
+  deliveredAt DateTime? // IN: collected by the LMS
+  meeting     Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([direction, deliveredAt])
+  @@index([meetingId, createdAt])
+}
+
+// Class recordings (LiveKit Egress, one MP4 per recording) – 2026-12-12.
+model Recording {
+  id          String    @id @default(cuid())
+  meetingId   String
+  egressId    String?   @unique
+  status      String // STARTING / ACTIVE / ENDED / FAILED / CANCELLED / DELETED
+  auto        Boolean   @default(false)
+  startedById String?
+  startedAt   DateTime  @default(now())
+  endedAt     DateTime?
+  fileName    String?
+  size        BigInt?
+  durationSec Int?
+  error       String?
+  deletedAt   DateTime?
+  meeting     Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+  @@index([status, endedAt])
+}

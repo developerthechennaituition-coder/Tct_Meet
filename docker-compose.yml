@@ -1,0 +1,105 @@
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: tct-meet-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tctmeet
+      POSTGRES_USER: tct
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - tctmeet_pg_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tct -d tctmeet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Needed by LiveKit to talk to the recording service (egress). Small: a few MB of memory.
+  redis:
+    image: redis:7-alpine
+    container_name: tct-meet-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: livekit
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    depends_on:
+      - redis
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880/tcp"
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+
+  server:
+    build: ./server
+    image: online-meeting-server:latest
+    container_name: tct-meet-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: 4000
+      DATABASE_URL: ${DATABASE_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      CLIENT_URL: ${CLIENT_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      LIVEKIT_INTERNAL_URL: ws://livekit:7880
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL}
+      LIVEKIT_URL: ${LIVEKIT_PUBLIC_URL}
+      RECORDINGS_DIR: /app/recordings
+    volumes:
+      - tctmeet_uploads:/app/uploads
+      - tctmeet_recordings:/app/recordings
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+
+  # Class recording (2026-12-12). Starts only with:  docker compose --profile recording up -d
+  # Each running recording needs about 1 CPU core and 1-2 GB of memory. egress.yaml: see egress.yaml.example.
+  egress:
+    image: livekit/egress:latest
+    container_name: tct-meet-egress
+    profiles: ["recording"]
+    restart: unless-stopped
+    # Runs inside LiveKit's network: the recorder reaches LiveKit's media ports on localhost, whatever IP LiveKit announces.
+    network_mode: "service:livekit"
+    cap_add:
+      - SYS_ADMIN
+    shm_size: "1gb"
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+    volumes:
+      - ./egress.yaml:/etc/egress.yaml:ro
+      - tctmeet_recordings:/out
+    depends_on:
+      - redis
+      - livekit
+
+  client:
+    build: ./client
+    image: online-meeting-client:latest
+    container_name: tct-meet-client
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:80"
+    depends_on:
+      - server
+
+volumes:
+  tctmeet_pg_data:
+  tctmeet_uploads:
+  tctmeet_recordings:
