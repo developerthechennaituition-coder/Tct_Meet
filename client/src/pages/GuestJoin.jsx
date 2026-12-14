@@ -206,6 +206,7 @@ export default function GuestJoin() {
       meetingName={join.meeting?.title || meeting?.title || "TCT Meet"}
       meetingId={id}
       isHost={false}
+      hostId={join.meeting?.hostId} /* 2026-12-14: without it guests ignored the tutor's whiteboard and pins */
       onLeave={() => {
         setJoin(null);
         setError("You have left the meeting.");

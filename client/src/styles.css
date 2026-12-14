@@ -3253,6 +3253,25 @@ tbody tr:hover td { background: #fffdfa; }
   line-height: 1;
   pointer-events: none;
   animation: tct-reaction-float 4s linear forwards;
+  /* 2026-12-14: emoji with the sender's name under it */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.tct-floating-reaction-name {
+  max-width: 160px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.75);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 
@@ -4674,6 +4693,7 @@ tbody tr:hover td { background: #fffdfa; }
 
 .tct-participants-grid.tct-gallery > .tct-participant-tile {
   flex: 0 0 auto;
+  box-sizing: border-box; /* 2026-12-14: border inside the computed size, so a full row never wraps */
 }
 
 /* pin button: top centre of a tile; shows on hover (always on touch screens and when pinned) */

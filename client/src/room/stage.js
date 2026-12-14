@@ -85,8 +85,10 @@ export function galleryLayout(count, width, height, gap = 8) {
   for (const aspect of shapes) {
     for (let cols = 1; cols <= n; cols += 1) {
       const rows = Math.ceil(n / cols);
-      const maxW = (W - gap * (cols - 1)) / cols;
-      const maxH = (H - gap * (rows - 1)) / rows;
+      // 2026-12-14: 2 px slack per tile and row (tile border + browser rounding) – without it a full row was 1–2 px
+      // too wide, the last tile wrapped to a new row and the tiles came out half size and cut off.
+      const maxW = (W - gap * (cols - 1)) / cols - 2;
+      const maxH = (H - gap * (rows - 1)) / rows - 2;
       if (maxW <= 0 || maxH <= 0) continue;
       const w = Math.min(maxW, maxH * aspect);
       const h = w / aspect;

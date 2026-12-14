@@ -621,8 +621,18 @@ function ParticipantsGrid({ raisedHands, mode = "gallery", hiddenIdentity = null
     });
   }, [participants, activeSpeakerIds]);
 
-  // Maximum visible participants per screen.
-  const PARTICIPANTS_PER_PAGE = 6;
+  // Maximum visible participants per screen: 12 on computers, 6 on phones (2026-12-14, was 6 everywhere).
+  const [isSmallScreen, setIsSmallScreen] = useState(
+    () => typeof window !== "undefined" && window.matchMedia?.("(max-width: 700px)").matches
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 700px)");
+    if (!query) return undefined;
+    const onChange = () => setIsSmallScreen(query.matches);
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+  const PARTICIPANTS_PER_PAGE = isSmallScreen ? 6 : 12;
 
   const totalPages = Math.ceil(
     sortedParticipants.length / PARTICIPANTS_PER_PAGE
@@ -1953,10 +1963,7 @@ const activeScreenShares = screenShareTracks.filter(
 
   function addLocalReaction(emoji) {
     const id = `${Date.now()}-${Math.random()}`;
-    const name =
-      room.localParticipant.name ||
-      room.localParticipant.identity ||
-      "You";
+    const name = "You"; // 2026-12-14: label under one's own reaction
 
     setReactions((current) => [...current, { id, emoji, name, ...scatterSpot() }]);
 
@@ -2327,7 +2334,9 @@ async function respondToJoinAlert(status) {
       fontSize: `${reaction.size ?? 48}px`,
     }}
   >
-    {reaction.emoji}
+    <span className="tct-floating-reaction-emoji">{reaction.emoji}</span>
+    {/* 2026-12-14: who sent it */}
+    <span className="tct-floating-reaction-name">{reaction.name}</span>
   </div>
 ))}
 
